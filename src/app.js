@@ -1,3 +1,4 @@
+import {readRedirect,acceptInvitation} from './invite.js'
 import {events, activities, districts} from './data.js'
 import {url,publishableKey} from './config.js'
 const $=id=>document.getElementById(id), app=$('app'), modal=$('modal')
@@ -11,7 +12,7 @@ function date(days,hour){return new Date(Date.parse(nowMSK()+'T00:00:00+03:00')+
 const fmt=d=>new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(d))
 let db=null,local=!url&&!publishableKey,screen='near',today=nowMSK(),query='',last=null,tab='joined',origin=[59.9368,30.3153],timer,entering=false,locked=false
 let me={nickname:'Саша',birth_date:null,interests:[1,2,11,84],district:'',radius:0,strict_match:false}
-let feed=events.map(e=>({...e,starts:date(e.days,e.hour),taken:e.base,mine:false,status:'published'}))
+let feed=local?events.map(e=>({...e,starts:date(e.days,e.hour),taken:e.base,mine:false,status:'published'})):[]
 let msgs={},draftInterests=[],group=0
 function persist(){if(local)localStorage.setItem('shodim.test.1',JSON.stringify({me,feed,msgs,today}))}
 async function rpc(name,values={}){
@@ -41,7 +42,7 @@ function matches(e){
  return (!me.radius||km(e)<=me.radius)&&(!me.district||e.district===me.district)&&(!me.strict_match||me.interests.includes(e.kind))&&e.status==='published'&&Date.parse(e.starts)>Date.now()&&!e.mine}
 function score(e){return me.interests.includes(e.kind)?2:me.interests.some(i=>activities[i-1][0]===activities[e.kind-1][0])?1:0}
 function list(){return feed.filter(matches).sort((a,b)=>score(b)-score(a)||Date.parse(a.starts)-Date.parse(b.starts)||km(a)-km(b))}
-function current(){return list().find(e=>!e.state&&e.taken<e.capacity)}
+function current(){if($('login'))return;return list().find(e=>!e.state&&e.taken<e.capacity)}
 function info(e){return '<div class="between"><span class="tag">'+esc(caption(e.kind))+'</span><span class="distance">'+distance(e)+' от вас</span></div><h2>'+esc(e.title)+'</h2><div class="date">'+fmt(e.starts)+'</div><p>'+esc(e.area)+'</p>'}
 function host(e){return '<div class="host"><div class="avatar">'+esc(e.host[0])+'</div><div><strong>'+esc(e.host)+(e.age?', '+e.age:'')+'</strong><br><small>Организатор</small></div></div>'}
 function empty(){return '<div class="box empty stack"><img alt="" src="'+pic(79)+'"><h2>Пока всё</h2><p>Попробуйте другой район или радиус.</p>'+chip('filter','Изменить условия','primary')+chip('restore','Вернуть пропущенные')+'</div>'}
@@ -136,7 +137,7 @@ async function action(str){
  case 'yescancel':if(local)e.status='cancelled';else await rpc('cancel',{event_id:e.id});await sync();close();return render()
  case 'yesleave':case 'clear':await decide(e,key==='yesleave'?'leave':'clear');last=null;close();return render()
  case 'reset':localStorage.removeItem('shodim.test.1');return location.reload()
- case 'signout':await db.auth.signOut();return login(false)
+ case 'signout':await db.auth.signOut();feed=[];last=null;screen='near';query='';origin=[59.9368,30.3153];return login(false)
  }
 }
 async function submit(form){
@@ -154,13 +155,14 @@ async function submit(form){
  else await rpc('create',{draft:d})
  await sync();screen='mine';tab='created';close();render();return toast('Встреча на проверке')}
  if(form.id==='login'){
+ if(entering&&(await db.auth.getSession()).data.session?.user.id!==entering.id)throw Error('Пользователь изменился. Откройте приглашение заново.')
  let result=entering?await db.auth.updateUser({password:data.password}):await db.auth.signInWithPassword(data)
  if(result.error)throw Error('Проверьте почту, пароль и срок приглашения.')
- entering=false;await sync();render();if(me.nickname==='Участник')await action('edit')
+ localStorage.removeItem(passwordKey);entering=false;await sync();render();if(me.nickname==='Участник')await action('edit')
  }
 }
 function login(invite){
- entering=invite;app.innerHTML='<main><section class="box narrow stack"><h1>Сходим?</h1><h3>'+(invite?'Вас пригласили!':'Вход по приглашению')+'</h3><form class="stack" id="login">'+(invite?'':field('Почта','<input type="email" name="email" autocomplete="email" required>'))+field(invite?'Придумайте пароль':'Пароль','<input type="password" name="password" autocomplete="'+(invite?'new-password':'current-password')+'" required minlength="10">')+'<button class="primary">'+(invite?'Сохранить пароль':'Войти')+'</button></form><small>Доступ только для приглашённых участников.</small></section></main>'
+ entering=invite;app.innerHTML='<main><section class="box narrow stack"><h1>Сходим?</h1><h3>'+(invite?'Вас пригласили! '+esc(invite.email):'Вход по приглашению')+'</h3><form class="stack" id="login">'+(invite?'':field('Почта','<input type="email" name="email" autocomplete="email" required>'))+field(invite?'Придумайте пароль':'Пароль','<input type="password" name="password" autocomplete="'+(invite?'new-password':'current-password')+'" required minlength="10">')+'<button class="primary">'+(invite?'Сохранить пароль':'Войти')+'</button></form><small>Доступ только для приглашённых участников.</small></section></main>'
 }
 async function run(callback){if(locked)return;locked=true;try{await callback()}catch(e){error(e)}finally{locked=false}}
 let swiped=0,drag=null
@@ -173,21 +175,28 @@ document.addEventListener('pointerup',e=>{if(!drag)return;let x=e.clientX-drag[0
 document.addEventListener('keydown',e=>{if(modal.open||screen!=='near'||e.repeat||e.altKey||e.metaKey||e.ctrlKey||e.target.closest('input,textarea,button,select')||!current())return
  let map={ArrowRight:'saved',ArrowLeft:'skipped',Enter:'open'}
  if(map[e.key]){e.preventDefault();run(()=>action(map[e.key]+':'+current().id))}})
+const passwordKey='shodim.password.pending'
 async function start(){
+ const redirect=readRedirect(location,history)
  if(local){
+ if(redirect){app.textContent='Приглашение можно открыть только после подключения Supabase. Сохраните письмо и попробуйте позже.';return}
  const prior=JSON.parse(localStorage.getItem('shodim.test.1')||'null')
  if(prior){me=prior.me;feed=prior.feed;msgs=prior.msgs
  if(prior.today!==today)for(const e of feed)if(e.days)e.starts=date(e.days,e.hour)
  }
  render();return}
  if(!url||!publishableKey||!publishableKey.startsWith('sb_publishable_'))throw Error('Проверьте настройки Supabase')
- const token=new URLSearchParams(location.hash.slice(1)).get('invite')
- if(token)history.replaceState({},'',location.pathname)
  const {createClient}=await import('https://esm.sh/@supabase/supabase-js@2.89.0')
  db=createClient(url,publishableKey,{auth:{detectSessionInUrl:false}})
- if(token){let {error}=await db.auth.verifyOtp({token_hash:token,type:'invite'});login(!error);if(error)toast('Ссылка истекла или уже использована.');return}
+ if(redirect){
+  const user=await acceptInvitation(db.auth,redirect)
+  if(!user){login(false);toast('Ссылка недействительна или уже использована.');return}
+  localStorage.setItem(passwordKey,user.id)
+  return login(user)
+ }
  const {data}=await db.auth.getSession()
  if(!data.session)return login(false)
+ if(localStorage.getItem(passwordKey)===data.session.user.id)return login(data.session.user)
  await sync();render()
 }
 start().catch(e=>{app.textContent='Не удалось открыть приложение. Обновите страницу.';error(e)})

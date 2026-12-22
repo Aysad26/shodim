@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node supabase/tests/flows.cjs",
+    "test": "node supabase/tests/invite.mjs && node supabase/tests/flows.cjs",
     "start": "python3 -m http.server 5173 --bind 127.0.0.1"
   },
   "devDependencies": {
