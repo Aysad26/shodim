@@ -4,7 +4,7 @@ import {url,publishableKey} from './config.js'
 const $=id=>document.getElementById(id), app=$('app'), modal=$('modal')
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const chip=(id,s,cls='')=>'<button type="button" data-act="'+id+'" class="'+cls+'">'+esc(s)+'</button>'
-const pic=k=>'./assets/'+String(k).padStart(3,'0')+'.png'
+const pic=k=>'./assets/'+String(k).padStart(3,'0')+'.png?v=fan1'
 const caption=k=>activities[k-1][1]==='Другое'?activities[k-1][0]:activities[k-1][1]
 const cats=[...new Set(activities.map(a=>a[0]))]
 const nowMSK=()=>new Date(Date.now()+10800000).toISOString().slice(0,10)
@@ -32,9 +32,23 @@ const field=(title,content)=>'<label class="field">'+title+content+'</label>'
 const select=(name,entries,val)=>'<select name="'+name+'">'+entries.map(([v,n])=>'<option value="'+esc(v)+'" '+(String(v)===String(val)?'selected':'')+'>'+esc(n)+'</option>').join('')+'</select>'
 const options=districts.map(s=>[s,s])
 const selected=()=>'<div class="interests" tabindex="0" aria-label="Мои интересы">'+me.interests.map(k=>'<figure><img src="'+pic(k)+'" alt=""><figcaption>'+esc(caption(k))+'</figcaption></figure>').join('')+'</div>'
-function artwork(e){if(e.id===1)return '<img class="photo" alt="Бег вдоль Невы" src="assets/run.png">'
- let colors=[['#d7b5ff','#9f5aff'],['#ffe47c','#ffa827'],['#f7c3d8','#fa839e'],['#c3f3bd','#62ce92'],['#99e1fd','#4479fc']][e.kind===11?4:cats.indexOf(activities[e.kind-1][0])]
- return '<div class="art" style="--face:'+colors[0]+';--ribbon:'+colors[1]+'"><img alt="" src="'+pic(e.kind)+'"></div>'}
+// Use the three approved Figma compositions for the corresponding fixtures only.
+const fixtures = {
+ 1: {kind:1, image:'run'},
+ 2: {kind:11, image:'ping'},
+ 3: {kind:84, image:'walk'}
+}
+function fixture(e){
+ const preset=fixtures[e.id]
+ return e.fictional && preset?.kind===e.kind ? preset : null
+}
+function artwork(e){
+ const preset=fixture(e)
+ if(preset)return '<img class="cover" alt="" src="./assets/'+preset.image+'.png?v=fan1">'
+ const category=cats.indexOf(activities[e.kind-1][0])
+ const palette=e.kind===11?5:e.kind===84?1:category
+ return '<span class="cover fan fan-'+palette+'" aria-hidden="true"><img src="'+pic(e.kind)+'" alt=""></span>'
+}
 function km(e){let rad=Math.PI/180,dy=(e.lat-origin[0])*rad,dx=(e.lon-origin[1])*rad
  return 12742*Math.asin(Math.sqrt(Math.sin(dy/2)**2+Math.cos(e.lat*rad)*Math.cos(origin[0]*rad)*Math.sin(dx/2)**2))}
 function distance(e){return km(e)<1?Math.round(km(e)*1000)+' м':km(e).toFixed(1).replace('.',',')+' км'}
@@ -44,14 +58,16 @@ function score(e){return me.interests.includes(e.kind)?2:me.interests.some(i=>ac
 function list(){return feed.filter(matches).sort((a,b)=>score(b)-score(a)||Date.parse(a.starts)-Date.parse(b.starts)||km(a)-km(b))}
 function current(){if($('login'))return;return list().find(e=>!e.state&&e.taken<e.capacity)}
 function info(e){return '<div class="between"><span class="tag">'+esc(caption(e.kind))+'</span><span class="distance">'+distance(e)+' от вас</span></div><h2>'+esc(e.title)+'</h2><div class="date">'+fmt(e.starts)+'</div><p>'+esc(e.area)+'</p>'}
-function host(e){return '<div class="host"><div class="avatar">'+esc(e.host[0])+'</div><div><strong>'+esc(e.host)+(e.age?', '+e.age:'')+'</strong><br><small>Организатор</small></div></div>'}
+function host(e){
+ const avatar=fixture(e)?'<img alt="" class="avatar" src="./assets/host'+e.id+'.png">':'<div class="avatar">'+esc(e.host[0])+'</div>'
+ return '<div class="host">'+avatar+'<div><strong>'+esc(e.host)+(e.age?', '+e.age:'')+'</strong><br><small>Организатор</small></div></div>'}
 function empty(){return '<div class="box empty stack"><img alt="" src="'+pic(79)+'"><h2>Пока всё</h2><p>Попробуйте другой район или радиус.</p>'+chip('filter','Изменить условия','primary')+chip('restore','Вернуть пропущенные')+'</div>'}
 function card(e){return e?'<section id="card" class="box maincard"><div class="hero" data-act="open:'+e.id+'">'+artwork(e)+'<div>'+info(e)+'</div></div><hr class="divider"><div class="between">'+host(e)+'<strong class="desktop">'+e.taken+' из '+e.capacity+' идут</strong>'+chip('open:'+e.id,'Подробнее →')+'</div><hr class="divider"><div class="actions">'+chip('skipped:'+e.id,'← Пропустить')+chip('saved:'+e.id,'Сохранить →','primary')+'</div></section>':empty()}
 function filters(){return '<form id="filters" class="stack"><h3>Где искать</h3>'+field('Район Петербурга',select('district',[['','Все районы'],...options],me.district))+field('Радиус от точки',select('radius',[0,1,3,5,10,25].map(n=>[n,n?n+' км':'Без лимита']),me.radius))+field('Точка отсчёта',select('origin',[['0','м. Адмиралтейская'],['1','м. Петроградская'],['2','м. Московские ворота'],['gps','Моё местоположение']],pointIndex))+'<label class="check"><input type="checkbox" name="only" '+(me.strict_match?'checked':'')+'> Только мои интересы</label><button class="primary">Применить</button></form>'}
 let pointIndex='0'
 const points=[[59.9368,30.3153],[59.9664,30.3112],[59.891,30.318]]
 function aside(){return '<aside class="box">'+filters()+'<hr class="divider"><div class="between"><h3>Интересы</h3>'+chip('prefs','Выбрать','plain')+'</div>'+selected()+'<small>Сначала показываем встречи по выбранным интересам.</small></aside>'}
-function row(e){return '<button class="item" data-act="open:'+e.id+'"><img src="'+pic(e.kind)+'" alt=""><span><small>'+fmt(e.starts)+' · '+distance(e)+'</small><strong>'+esc(e.title)+'</strong><small>'+esc(e.area)+' · '+(e.status==='pending'?'На проверке':e.status==='cancelled'?'Отменено':e.taken+' из '+e.capacity)+'</small></span></button>'}
+function row(e){return '<button class="item" data-act="open:'+e.id+'">'+artwork(e)+'<span class="summary"><small>'+fmt(e.starts)+' · '+distance(e)+'</small><strong>'+esc(e.title)+'</strong><small>'+esc(e.area)+' · '+(e.status==='pending'?'На проверке':e.status==='cancelled'?'Отменено':e.taken+' из '+e.capacity)+'</small></span></button>'}
 function results(){return list().filter(e=>[e.title,e.area,e.district,caption(e.kind)].join(' ').toLowerCase().includes(query.toLowerCase())).map(row).join('')||empty()}
 function view(){
  if(screen==='near')return '<div class="grid"><div>'+card(current())+'<div class="help">'+(last?chip('undo','↶ Вернуть предыдущую','plain'):'Сохранение не занимает место. Откройте встречу для записи.')+'</div></div>'+aside()+'</div>'
@@ -86,7 +102,7 @@ async function saveProfile(data){
  me=local?next:await rpc('profile',{settings:next});persist();last=null;close();render()
 }
 function creation(){
- popup('<div class="between"><h2>Новая встреча</h2>'+buttonClose()+'</div><form class="stack" id="draft"><div class="host"><img id="sticker" width="70" alt="" src="'+pic(1)+'">'+field('Вид встречи',select('kind',activities.map(([cat,n],i)=>[i+1,cat+' · '+n]),1))+'</div>'+
+ popup('<div class="between"><h2>Новая встреча</h2>'+buttonClose()+'</div><form class="stack" id="draft"><div id="preview">'+artwork({kind:1})+'</div>'+field('Вид встречи',select('kind',activities.map(([cat,n],i)=>[i+1,cat+' · '+n]),1))+
  field('Название','<input name="title" required minlength="3" maxlength="85">')+
  field('Дата и время в Петербурге','<input name="starts" required type="datetime-local" value="'+new Date(Date.parse(date(1,19))+10800000).toISOString().slice(0,16)+'">')+
  field('Район',select('district',options,'Центральный'))+field('Ориентир для всех','<input name="area" required minlength="2" maxlength="100">')+
@@ -168,7 +184,7 @@ async function run(callback){if(locked)return;locked=true;try{await callback()}c
 let swiped=0,drag=null
 document.addEventListener('click',e=>{let el=e.target.closest('[data-act]');if(el&&Date.now()>swiped)run(()=>action(el.dataset.act))})
 document.addEventListener('submit',e=>{e.preventDefault();run(()=>submit(e.target))})
-document.addEventListener('input',e=>{if(e.target.id==='q'){query=e.target.value;$('results').innerHTML=results()}if(e.target.name==='kind')$('sticker').src=pic(e.target.value)})
+document.addEventListener('input',e=>{if(e.target.id==='q'){query=e.target.value;$('results').innerHTML=results()}if(e.target.name==='kind')$('preview').innerHTML=artwork({kind:Number(e.target.value)})})
 document.addEventListener('pointerdown',e=>{if(!modal.open&&e.target.closest('#card')&&!e.target.closest('button'))drag=[e.clientX,e.clientY]})
 document.addEventListener('pointercancel',()=>drag=null)
 document.addEventListener('pointerup',e=>{if(!drag)return;let x=e.clientX-drag[0],y=e.clientY-drag[1];drag=null;if(Math.abs(x)>65&&Math.abs(x)>1.6*Math.abs(y)&&current()){swiped=Date.now()+400;run(()=>action((x>0?'saved:':'skipped:')+current().id))}})
